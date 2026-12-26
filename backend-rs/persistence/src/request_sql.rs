@@ -113,6 +113,39 @@ pub trait RequestSql: Send {
     ) -> MysqlResult<Vec<MysqlRow>>;
 }
 
+// Dropping a pooled statement during COM_STMT_PREPARE can leave column
+// definitions for SQLx's release ping. That ping runs outside the request.
+// Record the cancellation here without logging SQL, parameters or shard IDs.
+struct PendingStatement(Option<&'static str>);
+
+impl Drop for PendingStatement {
+    fn drop(&mut self) {
+        use std::{sync::Mutex, time::Instant};
+        let Some(operation) = self.0 else { return };
+
+        // Bound bursts of cancellations without blocking a runtime worker.
+        static LAST_WARNING: Mutex<Option<Instant>> = Mutex::new(None);
+        let Ok(mut last) = LAST_WARNING.try_lock() else {
+            return;
+        };
+        if last.is_some_and(|time| time.elapsed().as_secs() < 10) {
+            return;
+        }
+        *last = Some(Instant::now());
+        drop(last);
+        let context = brz_ctx::Context::current();
+        tracing::warn!(
+            operation,
+            request_id = context
+                .get::<crate::transaction_outcome::ApiRequestId>()
+                .map(|id| id.0.as_str()),
+            context_request_id = context.request_id().map(tracing::field::display),
+            task_id = context.task_id().map(tracing::field::display),
+            "Pooled MySQL statement dropped before completion"
+        );
+    }
+}
+
 #[async_trait]
 impl<M: Mysql> RequestSql for &M {
     async fn execute_statement(
@@ -121,7 +154,8 @@ impl<M: Mysql> RequestSql for &M {
         sql: &str,
         arguments: StatementArgs,
     ) -> MysqlResult<MysqlExecution> {
-        match route {
+        let mut pending = PendingStatement(Some("execute_statement"));
+        let result = match route {
             RouteKey::None => Mysql::execute(*self, sql, arguments).await,
             RouteKey::User(user_id) => {
                 Mysql::execute(
@@ -134,7 +168,9 @@ impl<M: Mysql> RequestSql for &M {
             RouteKey::Task(task_id) => {
                 Mysql::execute(&self.route(ByTaskId(task_id)), sql, arguments).await
             }
-        }
+        };
+        pending.0 = None;
+        result
     }
 
     async fn fetch_optional_row(
@@ -143,7 +179,8 @@ impl<M: Mysql> RequestSql for &M {
         sql: &str,
         arguments: StatementArgs,
     ) -> MysqlResult<Option<MysqlRow>> {
-        match route {
+        let mut pending = PendingStatement(Some("fetch_optional_row"));
+        let result = match route {
             RouteKey::None => Mysql::fetch_optional(*self, sql, arguments).await,
             RouteKey::User(user_id) => {
                 Mysql::fetch_optional(
@@ -156,7 +193,9 @@ impl<M: Mysql> RequestSql for &M {
             RouteKey::Task(task_id) => {
                 Mysql::fetch_optional(&self.route(ByTaskId(task_id)), sql, arguments).await
             }
-        }
+        };
+        pending.0 = None;
+        result
     }
 
     async fn fetch_all_rows(
@@ -165,7 +204,8 @@ impl<M: Mysql> RequestSql for &M {
         sql: &str,
         arguments: StatementArgs,
     ) -> MysqlResult<Vec<MysqlRow>> {
-        match route {
+        let mut pending = PendingStatement(Some("fetch_all_rows"));
+        let result = match route {
             RouteKey::None => Mysql::fetch_all(*self, sql, arguments).await,
             RouteKey::User(user_id) => {
                 Mysql::fetch_all(
@@ -178,7 +218,9 @@ impl<M: Mysql> RequestSql for &M {
             RouteKey::Task(task_id) => {
                 Mysql::fetch_all(&self.route(ByTaskId(task_id)), sql, arguments).await
             }
-        }
+        };
+        pending.0 = None;
+        result
     }
 }
 
