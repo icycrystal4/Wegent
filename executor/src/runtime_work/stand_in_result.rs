@@ -93,9 +93,44 @@ pub(super) fn pending_updated_at(task: &RuntimeTaskLink) -> Option<PendingAt> {
     if let Some(at) = result["followUpAt"].as_i64() {
         return Some(PendingAt::FollowUp(at));
     }
-    (task.runtime_handle["standInResultReceipt"]
-        != stand_in_result_command(task, completed, status))
-    .then_some(PendingAt::Immediate(std::cmp::Reverse(task.updated_at)))
+    let command = stand_in_result_command(task, completed, status);
+    if task.runtime_handle["standInResultReceipt"] == command {
+        return None;
+    }
+    let retry = &task.runtime_handle["standInModelRetry"];
+    if retry["command"] == command {
+        return retry["nextAt"].as_i64().map(PendingAt::FollowUp);
+    }
+    Some(PendingAt::Immediate(std::cmp::Reverse(task.updated_at)))
+}
+
+// Keep a missing model from replaying the same report forever. A newer completion
+// has its own command identity and is immediately eligible for delivery.
+pub(super) fn defer_missing_model(task: &mut RuntimeTaskLink, command: &Value, now: i64) {
+    let Some((status, completed)) = stand_in_result_completion(task) else {
+        return;
+    };
+    if *command != stand_in_result_command(task, completed, status)
+        || task.runtime_handle["standInResultReceipt"] == *command
+    {
+        return;
+    }
+    let retry = &task.runtime_handle["standInModelRetry"];
+    let previous = if retry["command"] == *command {
+        retry["attempts"].as_u64().unwrap_or_default()
+    } else {
+        0
+    };
+    let delay = match previous {
+        0 => Some(30_000),
+        1 => Some(120_000),
+        _ => None,
+    };
+    task.runtime_handle["standInModelRetry"] = json!({
+        "command": command, "attempts": previous.saturating_add(1),
+        "nextAt": delay.map(|ms| now.saturating_add(ms)),
+        "reason": "cloud_selection_missing"
+    });
 }
 
 pub(super) fn delivery_snapshot(task: &RuntimeTaskLink) -> RuntimeTaskLink {

@@ -333,6 +333,8 @@ Changed, paused or cancelled arrangements cannot start a new command. Queued com
 
 Calendar due runs use the existing per-automation history budget of 100 as their active queue limit. At capacity, existing pending/running runs and the next due time remain intact; collection resumes when a slot is released. A failed calendar enqueue marks only that run as needing attention and does not block other calendars.
 
+A settled calendar run retains its event claim to prevent duplicate execution while allowing later occurrences to start. Queued follow-ups waiting for a busy session leave free slots available to other sessions. If the selected cloud model is unavailable or no longer authorized during result delivery, the assistant retries after 30 seconds and then after 2 minutes. After the third failure, automatic retries stop without recording a successful receipt. Retry state survives restarts and applies only to that completion.
+
 ## First-use feature choices and recurring reviews
 
 The host regenerates Codex's `wework.execution` application context from current

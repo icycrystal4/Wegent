@@ -372,6 +372,9 @@ pub(super) fn select_default_cloud_codex_model(models: &[Value]) -> Option<Value
         .map(|(_, selected)| selected)
 }
 
+pub(super) const MISSING_SELECTION: &str =
+    "The selected cloud model is unavailable or no longer authorized";
+
 fn cloud_error(message: &str) -> AppIpcError {
     AppIpcError::new("RUNNER_MODEL_UNAVAILABLE", message)
 }
@@ -503,9 +506,7 @@ fn authorized_cloud_model<'a>(
                 && model["isActive"] != false
                 && model["compatibilityDisabled"] != true
         })
-        .ok_or_else(|| {
-            cloud_error("The selected cloud model is unavailable or no longer authorized")
-        })
+        .ok_or_else(|| cloud_error(MISSING_SELECTION))
 }
 
 fn cloud_model_gateway_config(

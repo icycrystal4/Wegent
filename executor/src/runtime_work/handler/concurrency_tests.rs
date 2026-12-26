@@ -468,6 +468,8 @@ fn peek_available_seqs_skips_active_session_followups_via_task_heads_and_preserv
         followup.request.subtask_id = format!("followup-{i}");
         scheduler.enqueue_queued(followup);
     }
+    assert!(!scheduler.has_ready_queued_kind(RuntimeTaskKind::Personal));
+    assert_eq!(scheduler.available(RuntimeTaskKind::Personal), 1);
     // Also queue an idle task whose earliest turn is quota-waiting, followed by a ready turn.
     let mut quota_blocked = turn("idle-mixed", Value::Null);
     quota_blocked.request.subtask_id = "sub-quota".to_owned();
@@ -490,6 +492,7 @@ fn peek_available_seqs_skips_active_session_followups_via_task_heads_and_preserv
     let mut idle_ready_second = turn("idle-mixed", Value::Null);
     idle_ready_second.request.subtask_id = "sub-ready".to_owned();
     scheduler.enqueue_queued(idle_ready_second);
+    assert!(scheduler.has_ready_queued_kind(RuntimeTaskKind::Personal));
 
     let mut idle_other = turn("idle-other", Value::Null);
     idle_other.request.subtask_id = "sub-other".to_owned();

@@ -331,9 +331,19 @@ impl RuntimeWorkRpcHandler {
             let Some(id) = event["automationId"].as_str() else {
                 continue;
             };
-            if event["id"]
+            let claimed = event["id"]
                 .as_str()
-                .is_some_and(|key| outstanding.contains(key))
+                .is_some_and(|key| outstanding.contains(key));
+            // Keep the original event excluded by outstanding, but release later occurrences.
+            if claimed
+                && self
+                    .automation_store
+                    .calendar_claim_settled(id, event["runId"].as_str().unwrap_or_default())
+                    .map_err(|error| AppIpcError::new("calendar_store_error", error))?
+            {
+                continue;
+            }
+            if claimed
                 || (checked.insert(id)
                     && self
                         .automation_store

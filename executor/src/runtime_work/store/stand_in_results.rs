@@ -99,6 +99,44 @@ mod tests {
     }
 
     #[test]
+    fn unavailable_model_retries_survive_restart_and_stop_only_for_that_completion() {
+        use crate::runtime_work::stand_in_result::defer_missing_model;
+        for sqlite in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let open = || {
+                RuntimeWorkStore::open_device(
+                    dir.path().join("runtime.json"),
+                    &dir.path().join("runtime.sqlite"),
+                    sqlite,
+                )
+            };
+            let task = completed("calendar", 100);
+            let command = json!(stand_in_result_command(&task, 100, "done"));
+            open().upsert_task(task);
+            for (now, next) in [(100, 30100), (30100, 150100), (150100, i64::MAX)] {
+                let store = open();
+                assert_eq!(store.pending_stand_in_results_at(now).len(), 1);
+                store
+                    .update_task_metadata("calendar", |link| {
+                        defer_missing_model(link, &command, now)
+                    })
+                    .unwrap();
+                drop(store);
+                assert!(open().pending_stand_in_results_at(next - 1).is_empty());
+            }
+            let store = open();
+            store
+                .update_task_metadata("calendar", |link| {
+                    assert!(link.runtime_handle["standInResultReceipt"].is_null());
+                    record_completion(link, 151000);
+                    defer_missing_model(link, &command, 151000);
+                })
+                .unwrap();
+            assert_eq!(store.pending_stand_in_results_at(151000).len(), 1);
+        }
+    }
+
+    #[test]
     fn pending_stand_in_results_rebuild_and_follow_terminal_receipts_in_both_stores() {
         for sqlite in [false, true] {
             let directory = tempfile::tempdir().unwrap();

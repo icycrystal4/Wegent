@@ -418,6 +418,22 @@ async fn personal_calendar_releases_only_the_next_day_after_the_original_command
     let routed = snapshot(&ready).await.unwrap();
     assert_eq!(routed["events"].as_array().unwrap().len(), 1);
     assert_eq!(routed["events"][0]["id"], event_id(&tomorrow));
+    // A failed routing action retains its event claim even after command settlement.
+    let mut state = store.stand_in_processing_state(7).unwrap();
+    state["batchId"] = json!("claim");
+    store.save_stand_in_processing_state(7, &state).unwrap();
+    let mut action = store
+        .queue_stand_in_action(
+            7,
+            "device",
+            "claim",
+            "create_work",
+            json!({"eventIds":[event_id(&tomorrow)]}),
+        )
+        .unwrap();
+    action["status"] = json!("failed");
+    store.save_stand_in_action(7, &action).unwrap();
+    assert_eq!(snapshot(&ready).await.unwrap()["events"], json!([]));
     insert_receipt(&restored, &tomorrow, CommandState::Queued);
     restored.reconcile_arrangement(&tomorrow).await.unwrap();
     assert_eq!(snapshot(&ready).await.unwrap()["events"], json!([]));
@@ -427,6 +443,10 @@ async fn personal_calendar_releases_only_the_next_day_after_the_original_command
     let routed = snapshot(&ready).await.unwrap();
     assert_eq!(routed["events"].as_array().unwrap().len(), 1);
     assert_eq!(routed["events"][0]["id"], event_id(&last));
+    assert!(store
+        .claimed_stand_in_event_ids(7)
+        .unwrap()
+        .contains(event_id(&tomorrow).as_str().unwrap()));
     assert_eq!(restored.command_journal.lock().unwrap().len(), 3);
 }
 

@@ -794,6 +794,19 @@ impl RuntimeWorkRpcHandler {
                 )
                 .await
             };
+            if result.as_ref().is_err_and(|error| {
+                error.code == "RUNNER_MODEL_UNAVAILABLE"
+                    && error.message == super::runner_cloud_models::MISSING_SELECTION
+            }) {
+                self.store
+                    .update_task_metadata(&child.local_task_id, |link| {
+                        crate::runtime_work::stand_in_result::defer_missing_model(
+                            link,
+                            &command,
+                            now_ms(),
+                        );
+                    });
+            }
             match result {
                 Ok(Some(result)) if result["success"] != false && result["accepted"] != false => {
                     self.store.update_task(&child.local_task_id, |link| {

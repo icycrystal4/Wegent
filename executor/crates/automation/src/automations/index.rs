@@ -324,6 +324,17 @@ impl AutomationStore {
             .cloned()
     }
 
+    /// A settled occurrence keeps its claim for deduplication, not calendar exclusion.
+    pub fn calendar_claim_settled(&self, calendar: &str, run_id: &str) -> Result<bool, String> {
+        Ok(self.lock_state()?.run(run_id).is_some_and(|run| {
+            run.automation_id == calendar
+                && !matches!(
+                    run.status,
+                    AutomationRunStatus::Pending | AutomationRunStatus::Running
+                )
+        }))
+    }
+
     pub fn calendar_running(&self, id: &str) -> Result<bool, String> {
         Ok(self
             .lock_state()?

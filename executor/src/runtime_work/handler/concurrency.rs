@@ -1001,10 +1001,24 @@ impl RuntimeTurnScheduler {
     fn ready_queued_turns(&self, kind: RuntimeTaskKind) -> impl Iterator<Item = &SpawnTurnRequest> {
         let now = now_ms();
         let control = OnceCell::new();
-        self.queued_turns.by_kind[kind as usize]
+        // Only runnable sessions can reserve a slot ahead of independent work.
+        let queue = &self.queued_turns;
+        queue.task_heads_by_kind[kind as usize]
             .iter()
-            .filter_map(|seq| self.queued_turns.turns.get(seq))
-            .filter(move |turn| self.ready(turn, now, &control))
+            .filter_map(move |seq| {
+                let head = queue.turns.get(seq)?;
+                if self.session_reserved(head) {
+                    return None;
+                }
+                queue.tasks.get(&head.local_task_id)?.by_kind[kind as usize]
+                    .iter()
+                    .filter_map(|seq| queue.turns.get(seq))
+                    .find(|turn| {
+                        !self.session_reserved(turn)
+                            && !self.automatic_waits(turn)
+                            && self.ready(turn, now, &control)
+                    })
+            })
     }
 
     pub(super) fn has_ready_queued_kind(&self, kind: RuntimeTaskKind) -> bool {
@@ -1046,11 +1060,18 @@ impl RuntimeTurnScheduler {
                 .contains(&turn.local_task_id)
     }
 
+    #[cfg(test)]
     pub(super) fn enqueue(&mut self, turn: SpawnTurnRequest) -> Option<SpawnTurnRequest> {
-        if !self.has_capacity(&turn)
-            || self.automatic_waits(&turn)
-            || self.has_ready_queued_kind(turn.task_kind())
-        {
+        let predecessor = self.has_ready_queued_kind(turn.task_kind());
+        self.enqueue_with_predecessor(turn, predecessor)
+    }
+
+    pub(super) fn enqueue_with_predecessor(
+        &mut self,
+        turn: SpawnTurnRequest,
+        ready_predecessor: bool,
+    ) -> Option<SpawnTurnRequest> {
+        if !self.has_capacity(&turn) || self.automatic_waits(&turn) || ready_predecessor {
             self.enqueue_queued(turn);
             return None;
         }

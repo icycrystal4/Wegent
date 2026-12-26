@@ -98,6 +98,7 @@ const PERSISTED_RUNTIME_HANDLE_KEYS: &[&str] = &[
     "standInTruncatedAt",
     "standInResult",
     "standInResultReceipt",
+    "standInModelRetry",
     "standInRoleConsumedResults",
     issue_wakeups::KEY,
     "issueDelegationGrant",

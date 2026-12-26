@@ -1397,7 +1397,7 @@ impl RuntimeWorkRpcHandler {
             {
                 Some(scheduler.enqueue_forced(turn))
             } else {
-                scheduler.enqueue(turn)
+                scheduler.enqueue_with_predecessor(turn, ready_predecessor)
             };
             drop(lifecycle_guard);
             let admission_diagnostics = turn_to_start.is_none().then(|| {
