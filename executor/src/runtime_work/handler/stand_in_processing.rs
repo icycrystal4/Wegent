@@ -322,18 +322,36 @@ impl RuntimeWorkRpcHandler {
         let outstanding = store
             .claimed_stand_in_event_ids(user)
             .map_err(settings_error)?;
-        let intake = store
+        let mut intake = store
             .pending_stand_in_events(user)
             .map_err(settings_error)?;
         let mut busy_calendars = HashSet::new();
         let mut checked = HashSet::new();
-        for event in intake.iter().filter(|event| event["kind"] == "calendar") {
+        for event in intake
+            .iter_mut()
+            .filter(|event| event["kind"] == "calendar")
+        {
+            let claimed = event["id"]
+                .as_str()
+                .is_some_and(|key| outstanding.contains(key));
+            // Failed actions retain their claims for explicit retry. A settled run
+            // can no longer be retried through intake or reserve the next deadline.
+            if claimed
+                && event["runId"]
+                    .as_str()
+                    .and_then(|key| self.automation_store.get_run(key))
+                    .is_some_and(|run| !super::stand_in_arrangements::active(&run))
+            {
+                event["status"] = json!("cancelled");
+                store
+                    .save_stand_in_event(user, event)
+                    .map_err(settings_error)?;
+                continue;
+            }
             let Some(id) = event["automationId"].as_str() else {
                 continue;
             };
-            if event["id"]
-                .as_str()
-                .is_some_and(|key| outstanding.contains(key))
+            if claimed
                 || (checked.insert(id)
                     && self
                         .automation_store
